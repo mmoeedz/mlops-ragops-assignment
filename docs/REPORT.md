@@ -1,5 +1,7 @@
 # Technical Report — Scalable RAG System with RAGOps
 
+**Group members:** Rehan Kashif (BSDSF23M047) · Moeed Zahid (BSDSF23M049)
+
 > **Status (2026-12-10):** the full system was deployed with `docker compose up --build -d` on a 10-vCPU / 8 GB Docker Desktop host and
 > every number below was measured on it (load tests, Ragas experiments, fault-injection tests). Nothing in this report is an invented number.
 
