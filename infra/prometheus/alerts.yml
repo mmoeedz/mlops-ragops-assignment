@@ -1,0 +1,73 @@
+groups:
+  - name: ragops
+    rules:
+      - alert: HighQueryLatencyP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(rag_e2e_latency_seconds_bucket{outcome!="cache_hit"}[2m]))) > 8
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "RAG P95 latency above 8s"
+          description: "P95 end-to-end latency is {{ $value | humanizeDuration }} over the last 2 minutes."
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(rag_requests_total{outcome="error"}[2m]))
+            / clamp_min(sum(rate(rag_requests_total[2m])), 0.001) > 0.05
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "RAG error rate above 5%"
+          description: "{{ $value | humanizePercentage }} of queries failed in the last 2 minutes."
+
+      - alert: HighHttp5xxRate
+        expr: |
+          sum by (service) (rate(http_requests_total{status=~"5.."}[2m]))
+            / clamp_min(sum by (service) (rate(http_requests_total[2m])), 0.001) > 0.05
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} returns >5% HTTP 5xx"
+
+      - alert: ServiceInstanceDown
+        expr: up == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} instance {{ $labels.instance }} is down"
+
+      # dns_sd drops stopped replicas, so also alert when a whole tier disappears
+      - alert: ServiceUnavailable
+        expr: |
+          absent(up{job="gateway"} == 1) or absent(up{job="retrieval"} == 1) or absent(up{job="embedding"} == 1)
+          or absent(up{job="generation"} == 1) or absent(up{job="ingestion-worker"} == 1)
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "A RAG service tier has no healthy replicas"
+
+      - alert: QdrantNodeDown
+        expr: up{job="qdrant"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "Qdrant node {{ $labels.instance }} is down (replicas still serve reads)"
+
+      - alert: LLMApiFailures
+        expr: sum(increase(llm_errors_total[5m])) > 5
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "LLM API errors in the last 5 minutes: {{ $value }}"
+
+      - alert: IngestionFailures
+        expr: sum(increase(ingestion_failures_total[10m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "Document ingestion failures detected"
+
+      - alert: RequestsRejectedBackpressure
+        expr: sum(rate(rag_requests_total{outcome="rejected"}[1m])) > 0.5
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Gateway is shedding load (HTTP 429)"

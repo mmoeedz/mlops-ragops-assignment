@@ -1,0 +1,10 @@
+# Alerts are visible in Alertmanager (:9093) and Grafana. To get notifications,
+# add a Slack/email/webhook receiver here (keep any URLs/secrets out of git).
+route:
+  receiver: default
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+receivers:
+  - name: default

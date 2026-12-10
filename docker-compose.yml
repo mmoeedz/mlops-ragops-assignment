@@ -1,0 +1,307 @@
+# RAGOps — scalable insurance-policy RAG system
+#   cp .env.example .env   (set LLM_API_KEY)   then:   docker compose up --build -d
+# Scale any stateless tier independently, e.g.:
+#   docker compose up -d --no-recreate --scale gateway=4 --scale retrieval=4 --scale embedding=4 --scale generation=4
+name: ragops
+
+x-service: &service
+  restart: unless-stopped
+  networks: [rag]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-qdrant: &qdrant
+  <<: *service
+  image: qdrant/qdrant:v1.13.4
+  environment:
+    QDRANT__CLUSTER__ENABLED: "true"
+    QDRANT__CLUSTER__CONSENSUS__TICK_PERIOD_MS: "100"
+    QDRANT__TELEMETRY_DISABLED: "true"
+    QDRANT__LOG_LEVEL: "INFO"
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q 200 <&3'"]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 10s
+
+x-qdrant-urls: &qdrant_urls http://qdrant1:6333,http://qdrant2:6333,http://qdrant3:6333
+
+services:
+  # ------------------------------------------------------------------ data tier
+  qdrant1:
+    <<: *qdrant
+    command: ./qdrant --uri http://qdrant1:6335
+    volumes: [qdrant1_data:/qdrant/storage]
+    ports: ["${QDRANT_PORT:-6333}:6333"]   # Qdrant web UI: http://localhost:6333/dashboard
+
+  qdrant2:
+    <<: *qdrant
+    command: bash -c "sleep 3 && ./qdrant --bootstrap http://qdrant1:6335 --uri http://qdrant2:6335"
+    volumes: [qdrant2_data:/qdrant/storage]
+    depends_on: { qdrant1: { condition: service_healthy } }
+
+  qdrant3:
+    <<: *qdrant
+    command: bash -c "sleep 6 && ./qdrant --bootstrap http://qdrant1:6335 --uri http://qdrant3:6335"
+    volumes: [qdrant3_data:/qdrant/storage]
+    depends_on: { qdrant1: { condition: service_healthy } }
+
+  redis:
+    <<: *service
+    image: redis:7.4.1-alpine
+    # queue keys never expire; cache keys have TTLs -> volatile-lru evicts only cache
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy volatile-lru
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ------------------------------------------------------- load balancer (nginx)
+  lb:
+    <<: *service
+    image: nginx:1.27.4-alpine
+    volumes: ["./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["${GATEWAY_PORT:-8080}:80"]
+    depends_on: [gateway, retrieval, embedding, generation, ingestion-api]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/lb/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # ----------------------------------------------------- online pipeline (query)
+  gateway:
+    <<: *service
+    build: { context: ., dockerfile: services/Dockerfile.python, args: { SERVICE: gateway } }
+    image: ragops/gateway:latest
+    deploy:
+      replicas: ${GATEWAY_REPLICAS:-2}
+      resources: { limits: { cpus: "1.0", memory: 512M } }
+    environment:
+      SERVICE_NAME: gateway
+      RETRIEVAL_URL: http://lb:8082
+      GENERATION_URL: http://lb:8083
+      REDIS_URL: redis://redis:6379/0
+      ABSTAIN_SCORE_THRESHOLD: ${ABSTAIN_SCORE_THRESHOLD:-0.55}
+      ANSWER_CACHE: ${ANSWER_CACHE:-true}
+      MAX_INFLIGHT: ${MAX_INFLIGHT:-64}
+      QUEUE_TIMEOUT_S: ${QUEUE_TIMEOUT_S:-5}
+    depends_on: { redis: { condition: service_healthy } }
+
+  retrieval:
+    <<: *service
+    build: { context: ., dockerfile: services/Dockerfile.python, args: { SERVICE: retrieval } }
+    image: ragops/retrieval:latest
+    deploy:
+      replicas: ${RETRIEVAL_REPLICAS:-2}
+      resources: { limits: { cpus: "1.0", memory: 512M } }
+    environment:
+      SERVICE_NAME: retrieval
+      EMBEDDING_URL: http://lb:8081
+      QDRANT_URLS: *qdrant_urls
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-policies}
+      TOP_K: ${TOP_K:-5}
+      HYBRID_SEARCH: ${HYBRID_SEARCH:-true}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis: { condition: service_healthy }
+      qdrant1: { condition: service_healthy }
+
+  embedding:
+    <<: *service
+    build: { context: ., dockerfile: services/embedding/Dockerfile }
+    image: ragops/embedding:latest
+    deploy:
+      replicas: ${EMBEDDING_REPLICAS:-2}
+      resources: { limits: { cpus: "${EMBEDDING_CPUS:-1.0}", memory: 1G } }
+    environment:
+      SERVICE_NAME: embedding
+      EMBED_THREADS: ${EMBED_THREADS:-1}
+
+  generation:
+    <<: *service
+    build: { context: ., dockerfile: services/Dockerfile.python, args: { SERVICE: generation } }
+    image: ragops/generation:latest
+    deploy:
+      replicas: ${GENERATION_REPLICAS:-2}
+      resources: { limits: { cpus: "0.5", memory: 256M } }
+    environment:
+      SERVICE_NAME: generation
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_API_KEY: ${LLM_API_KEY:-}            # from .env -- never committed
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-45}
+      LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-3}
+      LLM_PRICE_INPUT_PER_M: ${LLM_PRICE_INPUT_PER_M:-0.28}
+      LLM_PRICE_OUTPUT_PER_M: ${LLM_PRICE_OUTPUT_PER_M:-0.42}
+
+  mock-llm:
+    <<: *service
+    build: { context: ., dockerfile: services/Dockerfile.python, args: { SERVICE: mock_llm } }
+    image: ragops/mock-llm:latest
+    environment:
+      SERVICE_NAME: mock-llm
+      MOCK_LATENCY_MIN_MS: ${MOCK_LATENCY_MIN_MS:-400}
+      MOCK_LATENCY_MAX_MS: ${MOCK_LATENCY_MAX_MS:-1200}
+
+  # -------------------------------------------------- offline pipeline (ingest)
+  ingestion-api:
+    <<: *service
+    build: { context: ., dockerfile: services/ingestion/Dockerfile }
+    image: ragops/ingestion:latest
+    environment:
+      SERVICE_NAME: ingestion-api
+      REDIS_URL: redis://redis:6379/0
+      AUTO_INGEST: ${AUTO_INGEST:-true}
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-policies}
+    volumes:
+      - ./data/raw:/data/raw:ro
+      - ingest_incoming:/data/incoming
+    depends_on: { redis: { condition: service_healthy } }
+
+  ingestion-worker:
+    <<: *service
+    build: { context: ., dockerfile: services/ingestion/Dockerfile }   # same image as ingestion-api
+    image: ragops/ingestion:latest
+    depends_on:
+      redis: { condition: service_healthy }
+      qdrant2: { condition: service_healthy }
+      qdrant3: { condition: service_healthy }
+      embedding: { condition: service_healthy }
+      lb: { condition: service_started }
+    command: ["python", "worker.py"]
+    deploy:
+      replicas: ${INGEST_WORKERS:-2}
+      resources: { limits: { cpus: "1.0", memory: 1G } }
+    environment:
+      SERVICE_NAME: ingestion-worker
+      ROLE: worker
+      EMBEDDING_URL: http://lb:8081
+      QDRANT_URLS: *qdrant_urls
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-policies}
+      QDRANT_SHARDS: ${QDRANT_SHARDS:-3}
+      QDRANT_REPLICATION: ${QDRANT_REPLICATION:-2}
+      CHUNK_SIZE: ${CHUNK_SIZE:-512}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-0.1}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./data/raw:/data/raw:ro
+      - ingest_incoming:/data/incoming
+
+  # ------------------------------------------------------------ observability
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.1.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+
+  alertmanager:
+    <<: *service
+    image: prom/alertmanager:v0.28.0
+    command: [--config.file=/etc/alertmanager/alertmanager.yml]
+    volumes: ["./infra/alertmanager:/etc/alertmanager:ro"]
+    ports: ["${ALERTMANAGER_PORT:-9093}:9093"]
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"          # read-only viewers for the live URL
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/ragops.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports: ["${GRAFANA_PORT:-3000}:3000"]
+    depends_on: [prometheus, loki]
+
+  loki:
+    <<: *service
+    image: grafana/loki:3.3.2
+    command: -config.file=/etc/loki/config.yml
+    volumes:
+      - ./infra/loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+
+  promtail:
+    <<: *service
+    image: grafana/promtail:3.3.2
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./infra/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+
+  cadvisor:
+    <<: *service
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    privileged: true
+    command: [--docker_only=true, --housekeeping_interval=10s, --store_container_labels=true]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    devices: [/dev/kmsg]
+
+  redis-exporter:
+    <<: *service
+    image: oliver006/redis_exporter:v1.66.0
+    environment: { REDIS_ADDR: "redis://redis:6379" }
+    depends_on: [redis]
+
+  # ----------------------------------------------------------------- optional
+  # Public "live URL" for the Grafana dashboard:  docker compose --profile tunnel up -d
+  # then: docker compose logs tunnel | grep trycloudflare.com
+  tunnel:
+    <<: *service
+    image: cloudflare/cloudflared:2024.12.2
+    command: tunnel --no-autoupdate --url http://grafana:3000
+    profiles: [tunnel]
+    depends_on: [grafana]
+
+  # Evaluation workers (Ragas):  docker compose --profile eval run --rm evaluator python run_eval.py
+  evaluator:
+    <<: *service
+    build: { context: ., dockerfile: eval/Dockerfile }
+    image: ragops/evaluator:latest
+    profiles: [eval]
+    restart: "no"
+    environment:
+      GATEWAY_URL: http://lb:80
+      INGEST_URL: http://lb:80/ingest
+      EMBEDDING_URL: http://lb:8081
+      JUDGE_BASE_URL: ${JUDGE_BASE_URL:-https://api.deepseek.com/v1}
+      JUDGE_MODEL: ${JUDGE_MODEL:-deepseek-chat}
+      JUDGE_API_KEY: ${JUDGE_API_KEY:-${LLM_API_KEY:-}}
+      EVAL_WORKERS: ${EVAL_WORKERS:-4}
+    volumes:
+      - ./eval:/eval
+      - ./results:/results
+
+networks:
+  rag: {}
+
+volumes:
+  qdrant1_data:
+  qdrant2_data:
+  qdrant3_data:
+  redis_data:
+  ingest_incoming:
+  prometheus_data:
+  grafana_data:
+  loki_data:

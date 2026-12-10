@@ -1,0 +1,9 @@
+.git
+.env
+secrets
+data
+results
+loadtest/results
+docs
+**/__pycache__
+.venv

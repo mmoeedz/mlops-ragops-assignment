@@ -1,0 +1,40 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r tests/requirements.txt
+      - run: python -m pytest tests -q
+      - name: Validate configs
+        run: |
+          pip install pyyaml
+          python -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('infra/**/*.yml', recursive=True)+['docker-compose.yml']]"
+          python infra/grafana/build_dashboard.py
+          python eval/build_dataset.py
+          docker compose config -q
+
+  # Quality-regression gate: runs the Ragas evaluation against a freshly built stack and fails the
+  # build if a metric drops more than 0.05 below eval/baseline.json. Requires the LLM_API_KEY secret.
+  rag-eval:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download dataset snapshot
+        run: python scripts/download_data.py
+      - name: Start stack
+        env: { LLM_API_KEY: "${{ secrets.LLM_API_KEY }}" }
+        run: |
+          cp .env.example .env && echo "LLM_API_KEY=${LLM_API_KEY}" >> .env
+          docker compose up --build -d
+          python scripts/wait_ready.py
+      - name: Evaluate
+        run: docker compose --profile eval run --rm evaluator python run_eval.py --label ci
+      - name: Regression check
+        run: python eval/check_regression.py results/eval/ci/summary.json eval/baseline.json

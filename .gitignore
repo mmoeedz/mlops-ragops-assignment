@@ -1,0 +1,13 @@
+.env
+secrets/*
+!secrets/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+loadtest/results/raw/
+results/raw/
+*.log
+MLOps_RAGOps_Assignment-03.pdf
