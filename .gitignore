@@ -11,3 +11,9 @@ loadtest/results/raw/
 results/raw/
 *.log
 MLOps_RAGOps_Assignment-03.pdf
+tools/
+native/logs/
+native/qdrant_storage/
+native/qdrant_snap/
+native/pids.txt
+native/models/

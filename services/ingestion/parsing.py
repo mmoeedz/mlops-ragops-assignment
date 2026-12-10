@@ -16,13 +16,40 @@ class InvalidDocument(Exception):
     """Raised for files that cannot be parsed as a PDF or contain no text."""
 
 
+_rapid = None
+
+
 def _ocr(page) -> str:
-    import pytesseract
+    """Tesseract when installed (Docker image); otherwise RapidOCR (pure pip, used for native runs)."""
     from PIL import Image
 
     pix = page.get_pixmap(dpi=OCR_DPI)
-    img = Image.open(io.BytesIO(pix.tobytes("png")))
-    return pytesseract.image_to_string(img, lang="eng", config="--psm 3")
+    png = pix.tobytes("png")
+    try:
+        import pytesseract
+
+        return pytesseract.image_to_string(Image.open(io.BytesIO(png)), lang="eng", config="--psm 3")
+    except Exception:  # pytesseract missing or tesseract binary not found
+        global _rapid
+        from rapidocr_onnxruntime import RapidOCR
+
+        _rapid = _rapid or RapidOCR()
+        result, _ = _rapid(png)
+        if not result:
+            return ""
+        # result rows: [box, text, score]; sort into reading order (top->bottom, left->right)
+        rows = sorted(result, key=lambda r: (round(r[0][0][1] / 12), r[0][0][0]))
+        lines, last_y, cur = [], None, []
+        for box, text, _score in rows:
+            y = round(box[0][1] / 12)
+            if last_y is not None and y != last_y:
+                lines.append(" ".join(cur))
+                cur = []
+            cur.append(text)
+            last_y = y
+        if cur:
+            lines.append(" ".join(cur))
+        return "\n".join(lines)
 
 
 def parse_pdf(data: bytes) -> tuple[list[tuple[int, str]], dict]:
