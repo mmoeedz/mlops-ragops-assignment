@@ -1,6 +1,10 @@
 # RAGOps — Scalable Insurance-Policy RAG System
 
-**Group members:** Rehan Kashif (BSDSF23M047) · Moeed Zahid (BSDSF23M049)
+### Group members
+
+### **Rehan Kashif — BSDSF23M047**
+
+### **Moeed Zahid — BSDSF23M049**
 
 Production-style Retrieval-Augmented Generation over the **UBL Insurers policy wordings** (motor, home, personal accident,
 domestic air travel, international travel). Two independently deployable pipelines share a Qdrant cluster; every tier is
