@@ -104,7 +104,7 @@ services:
       EMBEDDING_URL: http://lb:8081
       QDRANT_URLS: *qdrant_urls
       QDRANT_COLLECTION: ${QDRANT_COLLECTION:-policies}
-      TOP_K: ${TOP_K:-5}
+      TOP_K: ${TOP_K:-10}
       HYBRID_SEARCH: ${HYBRID_SEARCH:-true}
       REDIS_URL: redis://redis:6379/0
     depends_on:

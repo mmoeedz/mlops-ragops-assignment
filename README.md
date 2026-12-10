@@ -51,6 +51,8 @@ curl -s localhost:8080/query -H 'content-type: application/json' \
 | http://localhost:9093 | Alertmanager |
 | http://localhost:6333/dashboard | Qdrant UI |
 
+**Live URL (demo):** <https://checked-guaranteed-lifestyle-released.trycloudflare.com> (Grafana, read-only; available while the demo host runs).
+
 **Live URL for the dashboard:** `docker compose --profile tunnel up -d` then
 `docker compose logs tunnel | grep trycloudflare.com` gives a public HTTPS URL for Grafana (dashboards + Loki log explorer).
 

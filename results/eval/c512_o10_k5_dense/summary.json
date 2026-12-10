@@ -1,0 +1,60 @@
+{
+  "label": "c512_o10_k5_dense",
+  "collection": "exp_c512_o10",
+  "top_k": 5,
+  "hybrid": false,
+  "n": 50,
+  "errors": 0,
+  "faithfulness": 0.6851,
+  "answer_relevancy": 0.6359,
+  "context_precision": 0.4864,
+  "context_recall": 0.6204,
+  "answer_correctness": 0.5408,
+  "abstention_accuracy_unanswerable": 1.0,
+  "abstention_accuracy_irrelevant": 1.0,
+  "false_abstention_rate": 0.275,
+  "latency_avg_s": 0.8939,
+  "latency_p50_s": 0.839,
+  "latency_p95_s": 1.726,
+  "avg_prompt_tokens": 2500.58,
+  "avg_completion_tokens": 98.72,
+  "total_cost_usd": 0.037081,
+  "by_category": {
+    "complex_conditional": {
+      "n": 10,
+      "abstained": 1,
+      "answer_correctness": 0.7561,
+      "faithfulness": 0.8905
+    },
+    "cross_document": {
+      "n": 10,
+      "abstained": 5,
+      "answer_correctness": 0.3237,
+      "faithfulness": 0.3961
+    },
+    "exclusions_limitations": {
+      "n": 5,
+      "abstained": 2,
+      "answer_correctness": 0.4212,
+      "faithfulness": 0.6
+    },
+    "irrelevant": {
+      "n": 5,
+      "abstained": 5,
+      "answer_correctness": null,
+      "faithfulness": null
+    },
+    "simple_factual": {
+      "n": 15,
+      "abstained": 3,
+      "answer_correctness": 0.5818,
+      "faithfulness": 0.7692
+    },
+    "unanswerable": {
+      "n": 5,
+      "abstained": 5,
+      "answer_correctness": null,
+      "faithfulness": null
+    }
+  }
+}

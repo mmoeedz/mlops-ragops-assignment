@@ -2,9 +2,11 @@
 
 _Snapshot: 2026-12-10. Assignment: MLOps Assignment 03 — Scalable RAG System with RAGOps (Insurance Policy QA)._
 
-**One-line status:** the whole system is *written* and statically checked, but it has **not yet been run end to end**, so
-there are **no measured results** (no Ragas scores, load-test numbers or fault-test outcomes). Those need a working Docker
-host (or the native mode, partially tried) and an LLM API key.
+**One-line status (updated 2026-12-10, evening):** the system has been **built and run end to end with Docker Compose** (macOS, Docker
+Desktop 10 vCPU / 8 GB) with a real DeepSeek key. All 5 PDFs indexed (OCR on the 3 scanned ones). Measured results are committed:
+Ragas experiments (`results/eval/`), load-test matrix 1/2/4 replicas × 1–100 users on the simulated LLM (`results/loadtest/mock/`), fault
+tests (`results/fault_tests.md`), and they are written up in `docs/REPORT.md`. Grafana live URL is in the README. The earlier Docker failure was
+specific to the Windows PC (WSL not installed). The default `TOP_K` is now 10, based on the experiments.
 
 ---
 
