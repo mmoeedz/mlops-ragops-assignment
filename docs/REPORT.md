@@ -11,6 +11,8 @@ pages with < 80 extractable characters. The 50-question evaluation set (`eval/DA
 of the policies; it includes a question whose honest answer is "the policy contains no checklist" (motor claim documents).
 
 ## 2. Architecture
+![architecture](screenshots/architecture.png)
+
 See [ARCHITECTURE.md](ARCHITECTURE.md). Key points: offline (ingestion API + Redis-queued workers) and online
 (nginx → gateway → retrieval/generation) pipelines are separate deployables sharing one Qdrant cluster (3 nodes, 3 shards,
 replication 2) and one embedding service (same model/preprocessing for index and query). Hybrid dense+BM25 retrieval with RRF,
@@ -19,8 +21,8 @@ two-layer abstention, Redis caching, bounded retries/timeouts, admission control
 ## 3. Experiments (Section 7.2)
 Run: `docker compose --profile eval run --rm evaluator python experiments.py`
 
-Grid: chunk size {256, 512, 1024}, overlap {0, 10, 20}%, top-k {3, 5, 10}, hybrid vs dense (8 configurations, one-factor-at-a-time
-from the baseline c512/o10/k5/hybrid).
+Grid supported by the script: chunk size {256, 512, 1024}, overlap {0, 10, 20}%, top-k {3, 5, 10}, hybrid vs dense. Run here: 4 configurations
+(`--only c512_o10_k5_hybrid c256_o10_k5_hybrid c512_o10_k10_hybrid c512_o10_k5_dense`).
 
 Measured on 2026-12-10 against the running Docker Compose stack (2 replicas per tier, 3-node Qdrant). Generator **and** Ragas judge:
 DeepSeek `deepseek-chat`; Ragas 0.2.15 with the system's own embedding model for relevancy/correctness; 8 parallel evaluation workers.
@@ -51,6 +53,7 @@ Answer correctness per question category (number of questions the system abstain
 ![tradeoff](../results/eval/experiments_tradeoff.png)
 
 **Discussion (from the measured numbers)**
+
 * **Abstention works in every configuration:** 100 % correct abstention on both unanswerable and irrelevant questions. Irrelevant questions
   (e.g. Bitcoin price) are stopped by the retrieval-score gate before the LLM is called (~0.05 s, $0); unanswerable in-domain questions
   (e.g. spacecraft) pass retrieval and are refused by the LLM's grounded-answer prompt.
@@ -119,6 +122,7 @@ Memory (MB, summed over replicas):
 ![resources](../results/loadtest/mock/resources.png)
 
 **Findings**
+
 * **0 errors in all 15 runs** (no 429s, no 5xx), up to 100 concurrent users.
 * **Horizontal scaling helps at the top end:** with 1 replica the system saturates at 100 users (79 req/s, average latency rises from
   ~730 ms to 872 ms, P95 to 1.3 s). With 2 replicas it reaches **91 req/s at 726 ms**, i.e. latency stays at the simulated-LLM floor.
@@ -134,6 +138,14 @@ Memory (MB, summed over replicas):
 ### 4.2 Real end-to-end (DeepSeek `deepseek-chat`)
 See section 3: the 50-question evaluation runs are the real end-to-end measurements (8 parallel clients). A single real query measured
 0.8–2.3 s end to end, of which >95 % is the LLM call (e.g. retrieval 0.06 s, LLM 0.75 s, total 0.83 s).
+Small real-LLM load run (`python loadtest/run_matrix.py --llm real --replicas 2 --users 1 5 --duration 40`, results in
+`results/loadtest/real/`):
+
+| Replicas | Users | Requests | Throughput | Avg latency | P95 latency | Errors |
+|---|---|---|---|---|---|---|
+| 2 | 1 | 29 | 0.78 req/s | 1.03 s | 1.9 s | 0 % |
+| 2 | 5 | 130 | 3.39 req/s | 1.20 s | 2.4 s | 0 % |
+
 **LLM rate limits:** DeepSeek does not publish fixed per-key RPM/TPM limits; it throttles dynamically (HTTP 429) under load. We saw no 429s at
 8 concurrent clients. The generation service honours `Retry-After` and retries with exponential backoff (`LLM_MAX_RETRIES=3`), so throttling
 appears as extra latency and `llm_errors_total{reason="rate_limited"}` rather than failures. The 50/100-user scenarios were therefore run
@@ -154,6 +166,7 @@ Run: `python scripts/fault_tests.py` → `results/fault_tests.md`. Failures are 
 | Relevant context unavailable | abstain instead of unsupported answer | **PASS** | bitcoin: abstained=True reason=low_retrieval_score; spacecraft: abstained=True reason=llm |
 
 Notes:
+
 * The first run reported 3 FAILs that were **bugs in the test harness, not the system**. (1) The Qdrant check counted a grounded abstention as a
   retrieval failure, although all 12 requests returned 200 with sources while `qdrant2` was down. (2–3) After the LLM-outage scenario recreates
   the generation replicas, the script only waited for gateway `/ready` and fired the 250-request burst before the new generation containers were
@@ -174,9 +187,16 @@ and `docker compose logs tunnel | grep trycloudflare.com` print the current one.
 
 Verified on the running stack: Prometheus scrapes every replica (DNS service discovery), Qdrant, cAdvisor and Redis; the per-stage latency,
 token, cost, ingestion and Qdrant panels are populated by the evaluation and load-test runs above; every container's JSON logs reach Loki
-and can be filtered by `request_id` (Explore → `{compose_service="gateway"} | json | request_id="<id>"`).
+and can be filtered by `request_id` (dashboard variable `request_id`, or as admin Explore → `{compose_service="gateway"} | json | request_id="<id>"`;
+anonymous live-URL viewers see the dashboard's Loki log panels but not Explore).
+
+Known gaps seen on the dashboard: the *CPU per service* / *Memory per service* panels are empty on Docker Desktop for macOS because cAdvisor
+cannot read container labels there (they work on a Linux Docker host); per-service CPU and memory were therefore measured with `docker stats`
+during the load tests (section 4). The *Estimated LLM cost* panel also prices the simulated LLM's tokens during mock load tests (the three
+large peaks); the real DeepSeek spend for the session is the *LLM cost (USD, total)* stat ($0.16 at the time of the screenshot).
 
 ## 7. Limitations and improvements
+
 * OCR quality on the scanned PDFs bounds retrieval quality; a layout-aware OCR (or manual transcription) would improve it.
 * The reference answers are written from the five-document snapshot; page numbers are PDF page indices.
 * The retrieval-score abstention threshold (0.55 cosine on bge-small) is heuristic; calibrate it on the evaluation set (the
@@ -185,3 +205,32 @@ and can be filtered by `request_id` (Explore → `{compose_service="gateway"} | 
 * Qdrant on a single Docker host does not give real node-failure isolation; Kubernetes with HPA and anti-affinity would.
 * Not implemented: reranking, RabbitMQ/Kafka ingestion, Kubernetes, OpenTelemetry/Tempo (Redis queue and caching, hybrid search,
   document versioning and a CI regression gate *are* implemented).
+
+## 8. Screenshots (live system, 2026-12-10)
+
+**Grafana dashboard: overview, latency percentiles, pipeline stages, LLM tokens/cost**
+![grafana 1](screenshots/grafana_1_overview_latency_llm.png)
+
+**Grafana dashboard: ingestion, Qdrant cluster, healthy replicas**
+![grafana 2](screenshots/grafana_2_ingestion_qdrant_replicas.png)
+
+**Grafana dashboard: centralized logs from Loki (errors/warnings across services, request trace)**
+![grafana 3](screenshots/grafana_3_logs.png)
+
+**Prometheus: the 9 alert rules (high latency, error rate, 5xx, instance down, tier unavailable, Qdrant node down, LLM failures,
+ingestion failures, backpressure)**
+![alerts](screenshots/prometheus_alerts.png)
+
+**Prometheus: every replica scraped (service discovery)**
+![targets](screenshots/prometheus_targets.png)
+
+**Qdrant: chunks stored with document ID, page and section metadata.** Collection `policies`: 76 points, 3 shards, replication factor 2.
+Shard placement (`GET /collections/policies/cluster` on node 1):
+```
+local: [(0, 'Active', 23), (2, 'Active', 23)]
+remote: [(0, 6434871269040709, 'Active'), (1, 6434871269040709, 'Active'), (1, 882850592684957, 'Active'), (2, 882850592684957, 'Active')]
+```
+![qdrant](screenshots/qdrant_cluster.png)
+
+**REST API documentation (Swagger, `http://localhost:8080/docs`)**
+![swagger](screenshots/api_swagger.png)

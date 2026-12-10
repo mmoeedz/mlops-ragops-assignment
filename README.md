@@ -8,6 +8,20 @@ evaluated automatically (Ragas).
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the diagram and design decisions, and [docs/REPORT.md](docs/REPORT.md)
 for the technical report.
 
+## Submission checklist (assignment section 10)
+
+| Requirement | Where |
+|---|---|
+| Source code, Dockerfiles, Docker Compose | `services/`, `common/`, `services/**/Dockerfile*`, `docker-compose.yml` |
+| Architecture diagram | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Mermaid) · [docs/screenshots/architecture.png](docs/screenshots/architecture.png) |
+| Install / deploy instructions, API documentation | this README (Quick start, API) · Swagger at `http://localhost:8080/docs` |
+| Dataset + 50 evaluation questions with reference answers | `data/raw/`, [eval/DATASET.md](eval/DATASET.md), `eval/dataset.jsonl` |
+| Grafana dashboards, monitoring + centralized logging (live URL) | Live URL above · `infra/grafana/` · screenshots in `docs/screenshots/` |
+| Load-testing scripts and results | `loadtest/` · `results/loadtest/mock/` (simulated LLM) · `results/loadtest/real/` (DeepSeek) |
+| RAG evaluation scripts and results | `eval/run_eval.py`, `eval/experiments.py` · `results/eval/` |
+| Fault-tolerance tests | `scripts/fault_tests.py` · [results/fault_tests.md](results/fault_tests.md) (7/7 PASS) |
+| Technical report | [docs/REPORT.md](docs/REPORT.md) · **[docs/RAGOps_Technical_Report.pdf](docs/RAGOps_Technical_Report.pdf)** |
+
 ## Stack
 
 | Component | Technology |
