@@ -17,3 +17,4 @@ native/qdrant_storage/
 native/qdrant_snap/
 native/pids.txt
 native/models/
+native/.qdrant-initialized
